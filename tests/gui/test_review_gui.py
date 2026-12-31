@@ -477,7 +477,8 @@ def test_a_year_of_days_builds_only_the_rows_in_view_and_keeps_them(app, root, t
     pump(root, lambda: scanned(app) and bool(setup._rows), 120)
     for _ in range(5):
         root.update()
-    assert len(setup.days.inner.winfo_children()) < 365       # not a row of widgets per day
+    # not a row of widgets per day: only the rows in view (about a dozen widgets each)
+    assert len(setup.days.inner.winfo_children()) < 100 * 15
     assert FIRST_ROWS <= len(setup._pool) < 100
     assert setup.days.inner.winfo_reqheight() >= 365 * setup._row_h     # scrolls the whole year
 

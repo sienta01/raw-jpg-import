@@ -183,6 +183,24 @@ def list_library(event_folder: Path, fmt: FormatTable | None = None) -> list[Lib
     return out
 
 
+def shots_on_cards(shots: Iterable[Any], fmt: FormatTable | None = None) -> list[LibraryShot]:
+    """Shots found on the cards (``shots.Shot``) as viewer shots, before anything is copied.
+
+    Each shot lists the files that would be imported (not the backup-card twins), read in
+    place on the card. Order: shooting time, as the shots come.
+    """
+    out: list[LibraryShot] = []
+    for shot in shots:
+        files = [LibraryFile(m.file.path, m.folder, _kind(m.file.name, fmt), m.file.size,
+                             m.file.mtime_ns)
+                 for m in shot.members if m.role != "duplicate"]
+        if files:
+            files.sort(key=lambda f: (f.kind != "raw", f.path.name.casefold()))
+            out.append(LibraryShot(key=f"{shot.stem_key}#{shot.id}", name=shot.stem,
+                                   files=files))
+    return out
+
+
 # ---- embedded JPEG previews in raw files -----------------------------------------------------
 
 

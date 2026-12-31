@@ -17,6 +17,7 @@ import threading
 import tkinter as tk
 from collections import OrderedDict, deque
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from tkinter import font, ttk
@@ -129,15 +130,35 @@ def _first_preview(files: Sequence[LibraryFile], side: int) -> tuple[Preview | N
     return None, None
 
 
-class PhotoViewer(tk.Toplevel):
-    """A window over one or more event folders. Read-only."""
+@dataclass(frozen=True)
+class ViewSource:
+    """Something the viewer can show: an event folder, or one day on the cards."""
 
-    def __init__(self, parent: tk.Misc, folders: Sequence[Path], fmt: FormatTable | None,
-                 start: Path | None = None, on_close: Callable[[], None] | None = None) -> None:
+    label: str
+    load: Callable[[], list[LibraryShot]] = field(compare=False)   # runs on a worker thread
+    folder: Path | None = None              # an event folder (enables "Open folder")
+    key: str = ""                           # identity, so reopening finds the same entry
+
+
+def folder_source(folder: Path, fmt: FormatTable | None) -> ViewSource:
+    return ViewSource(folder.name, lambda: previews.list_library(folder, fmt), folder,
+                      key=f"folder:{folder}")
+
+
+Startable = ViewSource | Path
+
+
+class PhotoViewer(tk.Toplevel):
+    """A window over event folders or days on the cards. Read-only."""
+
+    def __init__(self, parent: tk.Misc, sources: Sequence[Startable], fmt: FormatTable | None,
+                 start: Startable | None = None,
+                 on_close: Callable[[], None] | None = None) -> None:
         super().__init__(parent)
         self.title("Photos")
-        self.folders = list(folders)
         self.fmt = fmt
+        self.sources = [self._as_source(s) for s in sources]
+        self.current: ViewSource | None = None
         self.on_close = on_close
         self.Image = previews.pillow()
         self.ImageTk: Any = None
@@ -155,7 +176,6 @@ class PhotoViewer(tk.Toplevel):
         self.tile_h = self.thumb + int(LABEL_H * self.factor) + self.gap
         self.loader = PreviewLoader()
         self.gen = 0
-        self.folder: Path | None = None
         self.shots: list[LibraryShot] = []
         self.shown: list[LibraryShot] = []
         self.thumbs: dict[str, Any] = {}               # shot key -> PhotoImage
@@ -190,7 +210,7 @@ class PhotoViewer(tk.Toplevel):
         self.bind("<Home>", lambda e: self.jump(0))
         self.bind("<End>", lambda e: self.jump(len(self.shown) - 1))
         self.after(PUMP_MS, self._pump)
-        self.open_folder(start if start is not None else self.folders[0])
+        self.open_source(start if start is not None else self.sources[0])
 
     # ---- layout -----------------------------------------------------------------------------
 
@@ -198,20 +218,21 @@ class PhotoViewer(tk.Toplevel):
         page = self.grid_page = ttk.Frame(self, padding=10)
         bar = ttk.Frame(page)
         bar.pack(fill="x")
-        ttk.Label(bar, text="Folder:").pack(side="left")
+        ttk.Label(bar, text="Showing:").pack(side="left")
         self.folder_var = tk.StringVar()
         self.folder_box = ttk.Combobox(bar, textvariable=self.folder_var, state="readonly",
-                                       values=[f.name for f in self.folders], width=48)
+                                       values=[s.label for s in self.sources], width=48)
         self.folder_box.pack(side="left", padx=(6, 16))
-        self.folder_box.bind("<<ComboboxSelected>>", self._folder_picked)
+        self.folder_box.bind("<<ComboboxSelected>>", self._source_picked)
         ttk.Label(bar, text="Show:").pack(side="left")
         self.filter_var = tk.StringVar(value="All shots")
         self.filter_box = ttk.Combobox(bar, textvariable=self.filter_var, state="readonly",
                                        values=list(FILTERS), width=18)
         self.filter_box.pack(side="left", padx=(6, 16))
         self.filter_box.bind("<<ComboboxSelected>>", lambda e: self.apply_filter())
-        ttk.Button(bar, text="Open folder",
-                   command=lambda: self._safe(open_path, self.folder)).pack(side="right")
+        self.open_folder_btn = ttk.Button(bar, text="Open folder",
+                                          command=lambda: self._safe(open_path, self.folder))
+        self.open_folder_btn.pack(side="right")
         self.summary = ttk.Label(page, text="", foreground=MUTED_FG)
         self.summary.pack(fill="x", pady=(6, 2))
         self.notice = ttk.Label(page, text="", foreground=WARN_FG, wraplength=900,
@@ -265,14 +286,35 @@ class PhotoViewer(tk.Toplevel):
 
     # ---- folders and filters ----------------------------------------------------------------
 
+    @property
+    def folder(self) -> Path | None:
+        return self.current.folder if self.current is not None else None
+
+    def _as_source(self, s: Startable) -> ViewSource:
+        return s if isinstance(s, ViewSource) else folder_source(Path(s), self.fmt)
+
+    def set_sources(self, sources: Sequence[Startable], start: Startable | None = None) -> None:
+        """Replace the list in the "Showing" box (e.g. the days on the cards) and show one."""
+        self.sources = [self._as_source(s) for s in sources]
+        self.folder_box.configure(values=[s.label for s in self.sources])
+        self.open_source(start if start is not None else self.sources[0])
+
     def open_folder(self, folder: Path) -> None:
-        """Show ``folder`` (adds it to the folder list if it is new). Lists on a thread."""
-        if folder not in self.folders:
-            self.folders.append(folder)
-            self.folder_box.configure(values=[f.name for f in self.folders])
-        self.folder = folder
-        self.folder_var.set(folder.name)
-        self.title(f"Photos - {folder.name}")
+        self.open_source(folder)
+
+    def open_source(self, start: Startable) -> None:
+        """Show ``start`` (added to the list if it is new). Its files are listed on a thread."""
+        src = self._as_source(start)
+        known = next((s for s in self.sources if s.key and s.key == src.key), None)
+        if known is not None:
+            src = known
+        elif src not in self.sources:
+            self.sources.append(src)
+            self.folder_box.configure(values=[s.label for s in self.sources])
+        self.current = src
+        self.folder_var.set(src.label)
+        self.title(f"Photos - {src.label}")
+        set_state(self.open_folder_btn, src.folder is not None)
         self.gen += 1
         self.loader.clear()
         self.shots, self.shown = [], []
@@ -280,18 +322,16 @@ class PhotoViewer(tk.Toplevel):
         self.no_preview.clear()
         self.requested.clear()
         self.large.clear()
-        self.summary.configure(text="Reading the folder...")
+        self.summary.configure(text="Reading...")
         self.show_grid()
         self.layout()
-        gen, fmt = self.gen, self.fmt
-        self.loader.submit(("list", gen), lambda: previews.list_library(folder, fmt),
-                           urgent=True)
+        self.loader.submit(("list", self.gen), src.load, urgent=True)
 
-    def _folder_picked(self, _event: object) -> None:
-        name = self.folder_var.get()
-        for f in self.folders:
-            if f.name == name and f != self.folder:
-                self.open_folder(f)
+    def _source_picked(self, _event: object) -> None:
+        label = self.folder_var.get()
+        for s in self.sources:
+            if s.label == label and s != self.current:
+                self.open_source(s)
                 return
 
     def apply_filter(self) -> None:

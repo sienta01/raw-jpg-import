@@ -164,6 +164,30 @@ def test_import_from_a_folder(app, root, tmp_path):
     assert not app.model.enabled(app.state).import_
 
 
+def test_view_a_day_on_the_card_before_importing(app, root, tmp_path):
+    """The View button on a day row shows that day's shots straight from the card."""
+    card = make_card(tmp_path / "card")
+    before = card_files(card)
+    app.setup.add_folder(card)
+    pump(root, lambda: scanned(app) and bool(app.setup._rows))
+    app.view_day(DAY1)
+    v = app.viewer
+    assert v is not None
+    v.withdraw()
+    pump(root, lambda: len(v.shots) == 2)
+    assert [s.name for s in v.shots] == ["DSC_0001", "DSC_0002"]
+    assert all(f.path.is_relative_to(card) for s in v.shots for f in s.files)
+    assert v.summary.cget("text") == "2 shots · 2 RAW + JPG"
+    assert v.folder_var.get().startswith("2026.01.23 Fri on the cards")
+    assert [s.label for s in v.sources][1].startswith("2026.01.24 Sat")
+    # another day's button switches the open viewer instead of opening a second one
+    app.view_day(DAY2)
+    assert app.viewer is v
+    pump(root, lambda: [s.name for s in v.shots] == ["DSC_0003"])
+    v.close()
+    assert card_files(card) == before          # viewing never writes to the card
+
+
 def test_delete_imported_files_from_the_fake_card(app, root, tmp_path):
     from raw_jpg_import import engine
 

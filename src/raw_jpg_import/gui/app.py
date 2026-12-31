@@ -380,20 +380,48 @@ class App:
 
     def open_viewer(self, folders: list[Path], start: Path | None = None) -> None:
         """Show the imported photos; one viewer window, reused and raised."""
+        if folders:
+            self._show_viewer(list(folders), start)
+
+    def view_day(self, day: Any) -> None:
+        """Show one day's shots straight from the cards, before importing (read-only)."""
+        from .. import previews
+        from ..naming import format_date
+        from ..report import plural
+        from .viewer import ViewSource
+
+        fmt = self.cfg.formats
+        sources = []
+        start = None
+        for g in self.model.groups:
+            src = ViewSource(
+                label=f"{format_date(g.day)} {g.day:%a} on the cards  "
+                      f"({plural(len(g.shots), 'shot')})",
+                load=lambda shots=list(g.shots): previews.shots_on_cards(shots, fmt),
+                key=f"day:{g.day.isoformat()}")
+            sources.append(src)
+            if g.day == day:
+                start = src
+        if start is not None:
+            self._show_viewer(sources, start, replace=True)
+
+    def _show_viewer(self, sources: list[Any], start: Any = None, *,
+                     replace: bool = False) -> None:
         from .viewer import PhotoViewer
 
-        if not folders:
-            return
         viewer = self.viewer
         if viewer is not None:
             try:
                 viewer.deiconify()
                 viewer.lift()
-                viewer.open_folder(start or folders[0])
+                if replace:
+                    viewer.set_sources(sources, start)
+                else:
+                    viewer.open_source(start or sources[0])
                 return
             except tk.TclError:
                 self.viewer = None
-        self.viewer = PhotoViewer(self.root, folders, self.cfg.formats, start,
+        self.viewer = PhotoViewer(self.root, sources, self.cfg.formats, start,
                                   on_close=self._viewer_closed)
 
     def _viewer_closed(self) -> None:

@@ -143,6 +143,9 @@ without previews.
 3. **Days.** One row per day of shooting, with the time range, how many RAW / JPG / MOV files
    it holds and how many of them are new. Type an **Event name** for each day you want; untick
    the days you do not.
+   - **View** opens the photo viewer on that day's shots, read straight from the cards, so
+     you can see what you shot before you name the event. Nothing is copied yet, and the
+     cards are only read. The viewer's **Showing** box switches between the days.
    - When one existing folder already holds that day, the name box is filled in with it. Type
      the full name of any existing folder to import into it (handy for a trip folder started
      on an earlier day).
@@ -164,8 +167,8 @@ without previews.
 7. **Summary.** What was copied, skipped, renamed or failed, with details, the folders with
    **View** and **Open** buttons, and **Open log**. **Run again** re-checks the same cards;
    **New import** starts over.
-8. **View photos** opens a viewer on the imported folders, so you can check them without a
-   file manager:
+8. **View photos** opens the same viewer on the imported folders, so you can check them
+   without a file manager:
    - One thumbnail per shot, with badges showing which files it has (**RAW JPG**, **VIDEO**).
      The line above the grid counts them, for example "300 shots · 288 RAW + JPG · 12 RAW
      without JPG".
