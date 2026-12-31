@@ -143,8 +143,9 @@ without previews.
 3. **Days.** One row per day of shooting, with the time range, how many RAW / JPG / MOV files
    it holds and how many of them are new. Type an **Event name** for each day you want; untick
    the days you do not.
-   - The name box suggests existing folders for that day and names you used recently. Picking
-     an existing folder imports into it (handy for a trip folder started on an earlier day).
+   - When one existing folder already holds that day, the name box is filled in with it. Type
+     the full name of any existing folder to import into it (handy for a trip folder started
+     on an earlier day).
    - **Same folder as above** puts a day into the folder of the day above it, for example a
      weekend trip in one folder. **One folder for all checked days** does that for every row.
      A shared folder is dated by its first day.

@@ -89,7 +89,7 @@ class App:
         s = self.settings
         self.model = SetupModel(day_start=parse_hhmm(s.day_start),
                                 hide_imported=s.hide_imported_days,
-                                recent_names=s.recent_names, dest_text=s.dest_root or "")
+                                dest_text=s.dest_root or "")
         self._apply_cfg_to_model()
 
         container = ttk.Frame(root)
@@ -279,7 +279,6 @@ class App:
         for name in reversed(names):
             self.settings.remember_name(name)
         self.save_settings()
-        self.model.recent_names = list(self.settings.recent_names)
         self.set_state(AppState.IMPORTING)
         self.progress.begin_import(plan)
         self.show_page(self.progress)

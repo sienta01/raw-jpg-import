@@ -23,10 +23,33 @@ def _tk_version(text: str) -> tuple[int, int]:
 
 
 def wheel_sequences(windowing: str, tk_version: str) -> tuple[str, ...]:
-    """The events the mouse wheel sends: buttons 4 and 5 on X11 before Tk 8.7 (TIP 474)."""
-    if windowing == "x11" and _tk_version(tk_version) < (8, 7):
-        return ("<Button-4>", "<Button-5>")
+    """The events the mouse wheel and the touchpad send.
+
+    X11 has buttons 4 and 5 before Tk 8.7 (TIP 474). On macOS and Windows a touchpad sends
+    its own event from Tk 9.0 on, and no wheel events any more (TIP 684).
+    """
+    version = _tk_version(tk_version)
+    if windowing == "x11":
+        return ("<Button-4>", "<Button-5>") if version < (8, 7) else ("<MouseWheel>",)
+    if version >= (9, 0):
+        return ("<MouseWheel>", "<TouchpadScroll>")
     return ("<MouseWheel>",)
+
+
+def wheel_steps(delta: int, windowing: str, tk_version: str) -> int:
+    """Steps to scroll down for a wheel event's ``delta`` (negative: up).
+
+    The delta is 120 per step, except on macOS before Tk 8.7, where it is the steps (TIP 474).
+    """
+    if windowing == "aqua" and _tk_version(tk_version) < (8, 7):
+        return -delta
+    return -int(delta / 120) or (-1 if delta > 0 else 1)
+
+
+def touchpad_dy(delta: int) -> int:
+    """The vertical pixels in a touchpad event: the signed low 16 bits (sideways is above)."""
+    dy = delta & 0xFFFF
+    return dy if dy < 0x8000 else dy - 0x10000
 
 
 def _wheel_env(widget: tk.Misc) -> tuple[str, str]:
@@ -38,18 +61,61 @@ def _wheel_env(widget: tk.Misc) -> tuple[str, str]:
         return ("x11" if sys.platform.startswith("linux") else "", "")
 
 
-class ScrollableFrame(ttk.Frame):
-    """A vertically scrolling area: put widgets into ``.inner``.
+class WheelScroller:
+    """Scrolls ``canvas`` with the mouse wheel or touchpad while the pointer is over ``area``.
 
-    The mouse wheel is bound only while the pointer is over the area, so other scrolling
-    widgets keep working. Windows reports ``delta`` in steps of 120, macOS raw steps, and
-    X11 sends Button-4/5 instead of wheel events before Tk 8.7 (wheel events from 8.7 on).
+    The events are bound only while the pointer is over the area, so other scrolling widgets
+    keep working. One wheel step moves ``units`` canvas units; a touchpad moves by pixels.
     """
+
+    def __init__(self, area: tk.Misc, canvas: tk.Canvas, units: int = 1) -> None:
+        self.canvas = canvas
+        self.units = units
+        self._env = _wheel_env(canvas)
+        handlers = {"<MouseWheel>": self._on_wheel, "<TouchpadScroll>": self._on_touchpad,
+                    "<Button-4>": self._on_button, "<Button-5>": self._on_button}
+        self._handlers = {seq: handlers[seq] for seq in wheel_sequences(*self._env)}
+        area.bind("<Enter>", self._start)
+        area.bind("<Leave>", self._stop)
+
+    def _start(self, _event: tk.Event) -> None:
+        for seq, handler in self._handlers.items():
+            self.canvas.bind_all(seq, handler)
+
+    def _stop(self, _event: tk.Event) -> None:
+        self.stop()
+
+    def stop(self) -> None:
+        for seq in self._handlers:
+            self.canvas.unbind_all(seq)
+
+    def can_scroll(self) -> bool:
+        first, last = self.canvas.yview()
+        return not (first <= 0.0 and last >= 1.0)
+
+    def _on_wheel(self, event: tk.Event) -> None:
+        if self.can_scroll():
+            self.canvas.yview_scroll(wheel_steps(event.delta, *self._env) * self.units, "units")
+
+    def _on_button(self, event: tk.Event) -> None:
+        if self.can_scroll():
+            self.canvas.yview_scroll((-1 if event.num == 4 else 1) * self.units, "units")
+
+    def _on_touchpad(self, event: tk.Event) -> None:
+        dy = touchpad_dy(event.delta)
+        if not dy or not self.can_scroll():
+            return
+        region = self.canvas.tk.splitlist(self.canvas.cget("scrollregion"))
+        top, bottom = float(region[1]), float(region[3])
+        self.canvas.yview_moveto((self.canvas.canvasy(0) - dy - top) / (bottom - top))
+
+
+class ScrollableFrame(ttk.Frame):
+    """A vertically scrolling area: put widgets into ``.inner``."""
 
     def __init__(self, master: tk.Misc, **kw: object) -> None:
         super().__init__(master, **kw)  # type: ignore[arg-type]
         self.on_scroll: Callable[[], None] | None = None   # the visible part moved or resized
-        self._wheel = wheel_sequences(*_wheel_env(self))
         self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0)
         self.vbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=self._on_yscroll)
@@ -61,8 +127,7 @@ class ScrollableFrame(ttk.Frame):
         self.rowconfigure(0, weight=1)
         self.inner.bind("<Configure>", self._on_inner)
         self.canvas.bind("<Configure>", self._on_canvas)
-        self.bind("<Enter>", self._bind_wheel)
-        self.bind("<Leave>", self._unbind_wheel)
+        self.wheel = WheelScroller(self, self.canvas)
         self._apply_background()
 
     def _apply_background(self) -> None:
@@ -85,49 +150,6 @@ class ScrollableFrame(ttk.Frame):
         self.canvas.itemconfigure(self._window, width=event.width)
         if self.on_scroll is not None:
             self.on_scroll()
-
-    def _bind_wheel(self, _event: tk.Event) -> None:
-        for seq in self._wheel:
-            self.bind_all(seq, self._on_wheel if seq == "<MouseWheel>" else self._on_wheel_x11)
-
-    def _unbind_wheel(self, _event: tk.Event) -> None:
-        for seq in self._wheel:
-            self.unbind_all(seq)
-
-    def _can_scroll(self) -> bool:
-        first, last = self.canvas.yview()
-        return not (first <= 0.0 and last >= 1.0)
-
-    def _on_wheel(self, event: tk.Event) -> None:
-        if not self._can_scroll():
-            return
-        if sys.platform == "darwin":
-            step = -event.delta
-        else:
-            step = -int(event.delta / 120) or (-1 if event.delta > 0 else 1)
-        self.canvas.yview_scroll(step, "units")
-
-    def _on_wheel_x11(self, event: tk.Event) -> None:
-        if self._can_scroll():
-            self.canvas.yview_scroll(-1 if event.num == 4 else 1, "units")
-
-    def keep_wheel(self, widget: tk.Misc) -> None:
-        """Make the wheel over ``widget`` scroll this area instead of changing the widget.
-
-        A ttk combobox otherwise steps through its values on every wheel click, which would
-        silently replace an event name while the user scrolls the list.
-        """
-        def scroll(event: tk.Event) -> str:
-            self._on_wheel(event)
-            return "break"
-
-        def scroll_x11(event: tk.Event) -> str:
-            self._on_wheel_x11(event)
-            return "break"
-
-        widget.bind("<MouseWheel>", scroll)
-        widget.bind("<Button-4>", scroll_x11)
-        widget.bind("<Button-5>", scroll_x11)
 
     def scroll_top(self) -> None:
         self.canvas.yview_moveto(0)

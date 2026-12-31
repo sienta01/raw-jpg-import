@@ -25,7 +25,7 @@ from ..engine import Analysis, ScannedSource
 from ..events import NEVER_CANCELLED, CancelToken, Progress
 from ..grouping import DayChoice, DayGroup, ExistingEvent, day_key, suggestions_for
 from ..models import Capture, Source
-from ..naming import key, sanitize_component
+from ..naming import sanitize_component
 from ..planner import Action, ImportPlan, PlanItem, PlanOptions
 from ..report import fmt_bytes, plural
 from ..shots import Shot
@@ -212,8 +212,7 @@ def prefill_name(day: date, suggestions: Sequence[ExistingEvent]) -> str:
     """The name shown for a day the user has not typed into.
 
     One existing folder holds the day: its name part when the folder is dated that day
-    (so the folder is reused), else its full folder name. Several: empty, the dropdown
-    lists them. None: empty.
+    (so the folder is reused), else its full folder name. Several or none: empty.
     """
     if len(suggestions) == 1:
         e = suggestions[0]
@@ -225,19 +224,6 @@ def name_for(day: date, existing: Sequence[ExistingEvent], names: Mapping[date, 
     if day in names:
         return names[day]
     return prefill_name(day, suggestions_for(day, existing))
-
-
-def combo_values(day: date, existing: Sequence[ExistingEvent],
-                 recent: Sequence[str]) -> list[str]:
-    """Existing folders holding ``day`` (full names), then the recent event names."""
-    out: list[str] = []
-    seen: set[str] = set()
-    for text in [e.folder for e in suggestions_for(day, existing)] + list(recent):
-        k = key(text.strip())
-        if text.strip() and k not in seen:
-            seen.add(k)
-            out.append(text)
-    return out
 
 
 def choices_for(groups: Sequence[DayGroup], existing: Sequence[ExistingEvent],
@@ -311,7 +297,6 @@ class DayRow:
     join: bool                    # shown as "same folder as above"
     join_enabled: bool
     name: str
-    values: list[str]
     fallback: int                 # shots without an exact capture time
 
 
@@ -427,14 +412,13 @@ class SetupModel:
     """Everything the setup page shows, and the rules that connect it."""
 
     def __init__(self, *, day_start: time = time(0), hide_imported: bool = True,
-                 recent_names: Sequence[str] = (), dest_text: str = "") -> None:
+                 dest_text: str = "") -> None:
         self.sources: list[SourceEntry] = []
         self.scans: dict[str, ScannedSource] = {}
         self._order = 0
         self.dest_text = dest_text
         self.day_start = day_start
         self.hide_imported = hide_imported
-        self.recent_names = list(recent_names)
         self.folder_order: list[str] = []
         self.config_error: str | None = None
         # per-day choices; typed names survive regrouping and grid rebuilds
@@ -701,7 +685,6 @@ class SetupModel:
                 join=not first and self.effective_join(g.day),
                 join_enabled=not first and not self.merge_all,
                 name=self.name(g.day),
-                values=combo_values(g.day, self.existing, self.recent_names),
                 fallback=g.fallback_dates))
             first = False
         return out

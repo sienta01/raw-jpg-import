@@ -26,7 +26,7 @@ from .. import previews
 from ..formats import FormatTable
 from ..previews import LibraryFile, LibraryShot, Preview
 from ..report import fmt_bytes, plural
-from .widgets import MUTED_FG, WARN_FG, child_env, open_path, set_state, wheel_sequences
+from .widgets import MUTED_FG, WARN_FG, WheelScroller, child_env, open_path, set_state
 
 log = logging.getLogger(__name__)
 
@@ -170,8 +170,6 @@ class PhotoViewer(tk.Toplevel):
         self.large_photo: Any = None
         self._info_base = ""
         self._resize_job: str | None = None
-        self._wheel = wheel_sequences(str(self.tk.call("tk", "windowingsystem")),
-                                      str(self.tk.call("package", "provide", "Tk")))
         bold = font.nametofont("TkDefaultFont").copy()
         bold.configure(weight="bold")
         self.bold = bold
@@ -235,8 +233,7 @@ class PhotoViewer(tk.Toplevel):
         self.canvas.tag_bind("tile", "<Button-1>", self._tile_clicked)
         self.canvas.tag_bind("tile", "<Enter>", lambda e: self.canvas.configure(cursor="hand2"))
         self.canvas.tag_bind("tile", "<Leave>", lambda e: self.canvas.configure(cursor=""))
-        self.canvas.bind("<Enter>", self._bind_wheel)
-        self.canvas.bind("<Leave>", self._unbind_wheel)
+        self.wheel = WheelScroller(self.canvas, self.canvas, units=2)
 
     def _build_single_page(self) -> None:
         page = self.single_page = ttk.Frame(self, padding=10)
@@ -388,23 +385,6 @@ class PhotoViewer(tk.Toplevel):
             if tag.startswith("t") and tag[1:].isdigit():
                 self.show_single(int(tag[1:]))
                 return
-
-    def _bind_wheel(self, _event: object) -> None:
-        for seq in self._wheel:
-            self.canvas.bind_all(seq, self._on_wheel)
-
-    def _unbind_wheel(self, _event: object) -> None:
-        for seq in self._wheel:
-            self.canvas.unbind_all(seq)
-
-    def _on_wheel(self, event: tk.Event) -> None:
-        if getattr(event, "num", None) in (4, 5):
-            step = -1 if event.num == 4 else 1
-        elif sys.platform == "darwin":
-            step = -event.delta
-        else:
-            step = -int(event.delta / 120) or (-1 if event.delta > 0 else 1)
-        self.canvas.yview_scroll(step * 2, "units")
 
     # ---- the large view ---------------------------------------------------------------------
 
@@ -597,7 +577,7 @@ class PhotoViewer(tk.Toplevel):
 
     def close(self) -> None:
         self.loader.close()
-        self._unbind_wheel(None)
+        self.wheel.stop()
         if self.on_close is not None:
             self.on_close()
         self.destroy()

@@ -238,7 +238,7 @@ def test_inputs_are_locked_while_the_final_plan_is_built(app, root, tmp_path):
               setup.preview_btn, setup.settings_btn):
         assert disabled(w), w
     for row in setup._rows.values():
-        assert disabled(row.check_btn) and disabled(row.combo) and disabled(row.join_btn)
+        assert disabled(row.check_btn) and disabled(row.name_entry) and disabled(row.join_btn)
     for widget, _ in setup._source_widgets:
         assert disabled(widget)
     pump(root, lambda: app.report is not None and not app.runner.busy)
@@ -486,7 +486,7 @@ def test_a_year_of_days_builds_only_the_rows_in_view_and_keeps_them(app, root, t
     for _ in range(10):
         root.update()
     last = setup._pool[days[-1]]
-    assert int(last.combo.grid_info()["row"]) == 365
+    assert int(last.name_entry.grid_info()["row"]) == 365
     assert last.name.get() == ""
     assert len(setup._pool) < 150
 
@@ -510,6 +510,23 @@ def test_wheel_events_follow_the_tk_version():
     assert wheel_sequences("x11", "9.0.1") == ("<MouseWheel>",)
     assert wheel_sequences("win32", "8.6.12") == ("<MouseWheel>",)
     assert wheel_sequences("aqua", "8.6.13") == ("<MouseWheel>",)
+    # from Tk 9 a touchpad sends its own event and no wheel events (TIP 684)
+    assert wheel_sequences("aqua", "9.1.0") == ("<MouseWheel>", "<TouchpadScroll>")
+    assert wheel_sequences("win32", "9.0.1") == ("<MouseWheel>", "<TouchpadScroll>")
+
+
+def test_wheel_and_touchpad_deltas():
+    pytest.importorskip("tkinter")
+    from raw_jpg_import.gui.widgets import touchpad_dy, wheel_steps
+
+    assert wheel_steps(-3, "aqua", "8.6.13") == 3             # macOS: steps before Tk 8.7
+    assert wheel_steps(-120, "aqua", "9.1.0") == 1            # then 120 per step, as elsewhere
+    assert wheel_steps(240, "win32", "8.6.12") == -2
+    assert (wheel_steps(-30, "win32", "9.0.1"), wheel_steps(30, "win32", "9.0.1")) == (1, -1)
+    assert touchpad_dy(10) == 10
+    assert touchpad_dy(-30 & 0xFFFF) == -30
+    assert touchpad_dy((5 << 16) | (-7 & 0xFFFF)) == -7       # sideways is in the high bits
+    assert touchpad_dy((-5 << 16) | 7) == 7
 
 
 @pytest.mark.gui
@@ -532,6 +549,35 @@ def test_the_wheel_scrolls_on_x11_with_tk_9(root, monkeypatch):
     area.inner.event_generate("<MouseWheel>", delta=-120)
     root.update()
     assert area.canvas.yview()[0] > 0.0
+
+
+@pytest.mark.gui
+def test_the_days_scroll_over_the_name_boxes(app, root, tmp_path):
+    """The touchpad did nothing with Tk 9 and one wheel click jumped to the end of the list."""
+    if tk.TkVersion < 9:
+        pytest.skip("touchpad events exist from Tk 9 on")
+    shots = [(f"DSC_{n:04d}", datetime(2026, 1, 1, 12) + timedelta(days=n)) for n in range(30)]
+    show_offscreen(root)
+    app.setup.add_folder(make_card(tmp_path / "card", shots))
+    pump(root, lambda: scanned(app) and len(app.setup._rows) == 30)
+    days = app.setup.days
+    entry = app.setup._rows[shots[2][1].date()].name_entry
+    assert entry.winfo_class() == "TEntry"                    # a text box, not a dropdown
+    for _ in range(5):
+        root.update()
+    days.event_generate("<Enter>")
+
+    def scroll(sequence: str, delta: int) -> float:
+        entry.event_generate(sequence, delta=delta)
+        root.update()
+        return days.canvas.canvasy(0)
+
+    assert scroll("<TouchpadScroll>", -30 & 0xFFFF) == 30     # by pixels
+    assert scroll("<TouchpadScroll>", 5 << 16) == 30          # sideways: nothing
+    assert scroll("<TouchpadScroll>", 10) == 20
+    assert scroll("<TouchpadScroll>", 500) == 0               # stops at the top
+    assert 0 < scroll("<MouseWheel>", -120) < days.canvas.winfo_height()
+    assert scroll("<MouseWheel>", 120) == 0
 
 
 @pytest.mark.parametrize("orig", ["/usr/local/lib", None])
@@ -616,7 +662,7 @@ def test_summary_buttons_stay_visible_and_the_rest_scrolls(app, root, tmp_path):
     bar = page.bar
     assert bar.winfo_height() > 1
     assert bar.winfo_y() + bar.winfo_height() <= page.winfo_height()
-    assert page.content._can_scroll()
+    assert page.content.wheel.can_scroll()
     for child in bar.winfo_children():
         assert child.winfo_ismapped() and child.winfo_height() > 1
 
