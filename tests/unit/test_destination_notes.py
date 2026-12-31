@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ntpath
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,11 +16,13 @@ from raw_jpg_import.fsops import RealFileOps
 from raw_jpg_import.models import Source
 from raw_jpg_import.scanner import make_file
 
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
+
 
 @pytest.mark.parametrize("path, expected", [
-    (r"C:\Users\me\OneDrive\Pictures\Nikon ZF", "OneDrive"),
-    (r"D:\OneDrive - Contoso\Photos", "OneDrive"),
-    (r"C:\Users\me\iCloudDrive\Photos", "iCloud Drive"),
+    pytest.param(r"C:\Users\me\OneDrive\Pictures\Nikon ZF", "OneDrive", marks=windows_only),
+    pytest.param(r"D:\OneDrive - Contoso\Photos", "OneDrive", marks=windows_only),
+    pytest.param(r"C:\Users\me\iCloudDrive\Photos", "iCloud Drive", marks=windows_only),
     ("/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Photos", "iCloud Drive"),
     ("/Users/me/Dropbox/Photos", "Dropbox"),
     ("/Users/me/Library/CloudStorage/GoogleDrive-me@x.com/My Drive/Photos", "Google Drive"),
@@ -30,8 +34,12 @@ def test_cloud_folder(path, expected):
 
 
 def test_unc_is_network():
-    assert volumes.is_network_path(r"\\nuc2\Users\user\Pictures")
     assert volumes.is_network_path("//nas/photos")
+
+
+@windows_only
+def test_unc_with_backslashes_is_network():
+    assert volumes.is_network_path(r"\\nuc2\Users\user\Pictures")
 
 
 def test_mapped_windows_drive_is_network(monkeypatch):
@@ -42,6 +50,7 @@ def test_mapped_windows_drive_is_network(monkeypatch):
     monkeypatch.setattr(volumes, "_platform", lambda: "win32")
     monkeypatch.setattr(volumes, "_winapi", lambda: FakeApi())
     monkeypatch.setattr(volumes.os.path, "abspath", lambda p: os.fspath(p))
+    monkeypatch.setattr(volumes.os.path, "splitdrive", ntpath.splitdrive)
     assert volumes.is_network_path(r"B:\Users\user\OneDrive\Pictures")
     assert not volumes.is_network_path(r"D:\Photos")
 
@@ -60,7 +69,7 @@ def test_linux_network_mount(monkeypatch):
 
 def test_destination_notes_mention_cloud_and_network(monkeypatch):
     monkeypatch.setattr(volumes, "is_network_path", lambda p: True)
-    notes = volumes.destination_notes(r"B:\Users\user\OneDrive\Pictures")
+    notes = volumes.destination_notes("/Users/user/OneDrive/Pictures")
     assert len(notes) == 2
     assert "OneDrive" in notes[0] and "finish syncing" in notes[0]
     assert "network" in notes[1]

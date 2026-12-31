@@ -175,14 +175,6 @@ def test_typed_names_win_over_suggestions():
     assert vm.name_for(D1, existing, {D1: ""}) == ""        # cleared on purpose
 
 
-def test_combo_values_list_folders_then_recent_names_once():
-    existing = [event("2026.01.23 - Sunset Beachwalk", D1, "Sunset Beachwalk"),
-                event("2026.01.20 - Coast Trip", date(2026, 1, 20), "Coast Trip", days=[D1]),
-                event("2026.02.01 - Other", date(2026, 2, 1), "Other")]
-    values = vm.combo_values(D1, existing, ["Birthday", "2026.01.20 - coast trip", " "])
-    assert values == ["2026.01.23 - Sunset Beachwalk", "2026.01.20 - Coast Trip", "Birthday"]
-
-
 def test_choices_for_joins_only_after_an_included_day(tmp_path, cfg):
     m = scanned_model(tmp_path, cfg)
     groups = m.groups
@@ -226,7 +218,7 @@ def test_unchecked_rows_do_not_join(tmp_path, cfg):
 
 
 def test_rows_show_counts_and_prefill(tmp_path, cfg):
-    m = scanned_model(tmp_path, cfg, recent_names=["Birthday"])
+    m = scanned_model(tmp_path, cfg)
     m.existing = [event("2026.01.23 - Sunset Beachwalk", D1, "Sunset Beachwalk")]
     rows = m.rows()
     assert m.columns() == ["RAW", "JPG"]
@@ -234,9 +226,8 @@ def test_rows_show_counts_and_prefill(tmp_path, cfg):
     assert (first.label, first.shot, first.counts) == ("2026.01.23 Fri", "17:42-23:58",
                                                        {"RAW": 2, "JPG": 2})
     assert first.name == "Sunset Beachwalk"
-    assert first.values == ["2026.01.23 - Sunset Beachwalk", "Birthday"]
     assert first.new is None and first.checked
-    assert rows[1].values == ["Birthday"]
+    assert rows[1].name == ""
 
 
 def test_typed_names_survive_regrouping(tmp_path, cfg):

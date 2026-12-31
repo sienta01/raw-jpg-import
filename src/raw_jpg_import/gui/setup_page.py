@@ -51,7 +51,7 @@ class _RowWidgets:
     name: tk.StringVar
     check_btn: ttk.Checkbutton
     join_btn: ttk.Checkbutton
-    combo: ttk.Combobox
+    name_entry: ttk.Entry
     same: ttk.Label
     new: ttk.Label
     labels: list[ttk.Label] = field(default_factory=list)
@@ -361,7 +361,8 @@ class SetupPage(ttk.Frame):
             lab.destroy()
         for c in range(64):
             inner.columnconfigure(c, weight=0)
-        headers = ["", "Day", "Shot", *cols, "New", "Same folder\nas above", "Event name"]
+        headers = ["", "Day", "Shot", "Photos", *cols, "New", "Same folder\nas above",
+                   "Event name"]
         self._header = [ttk.Label(inner, text=h, font=self.bold, justify="center")
                         for h in headers]
         self._name_col = len(headers) - 1
@@ -455,12 +456,16 @@ class SetupPage(ttk.Frame):
         check_btn = ttk.Checkbutton(inner, variable=check,
                                     command=lambda d=day: self._on_day_check(d))
         labels = [ttk.Label(inner, text=row.label), ttk.Label(inner, text=row.shot)]
+        # Viewing only reads the cards, so it stays available even while inputs are locked.
+        view_btn = ttk.Button(inner, text="View", width=6,
+                              command=lambda d=day: self.app.view_day(d))
         cells: list[tuple[tk.Misc, dict[str, Any]]] = [
             (check_btn, {"column": 0, "padx": 4}),
             (labels[0], {"column": 1, "sticky": "w", "padx": 4}),
             (labels[1], {"column": 2, "sticky": "w", "padx": 4}),
+            (view_btn, {"column": 3, "padx": 4, "pady": 1}),
         ]
-        for c, folder in enumerate(cols, start=3):
+        for c, folder in enumerate(cols, start=4):
             n = row.counts.get(folder, 0)
             lab = ttk.Label(inner, text=str(n) if n else "", anchor="e", width=5)
             cells.append((lab, {"column": c, "sticky": "e", "padx": 4}))
@@ -468,17 +473,16 @@ class SetupPage(ttk.Frame):
         new = ttk.Label(inner, text="", anchor="e", width=5, font=self.bold)
         join_btn = ttk.Checkbutton(inner, variable=join,
                                    command=lambda d=day: self._on_join(d))
-        combo = ttk.Combobox(inner, textvariable=name, values=row.values, width=40)
-        self.days.keep_wheel(combo)
+        name_entry = ttk.Entry(inner, textvariable=name, width=40)
         same = ttk.Label(inner, text=f"{UP} same folder as above", foreground=MUTED_FG)
-        cells += [(new, {"column": 3 + len(cols), "sticky": "e", "padx": 4}),
-                  (join_btn, {"column": 4 + len(cols), "padx": 4}),
-                  (combo, {"column": self._name_col, "sticky": "ew", "padx": 4, "pady": 1}),
+        cells += [(new, {"column": 4 + len(cols), "sticky": "e", "padx": 4}),
+                  (join_btn, {"column": 5 + len(cols), "padx": 4}),
+                  (name_entry, {"column": self._name_col, "sticky": "ew", "padx": 4,
+                                "pady": 1}),
                   (same, {"column": self._name_col, "sticky": "w", "padx": 6})]
         name.trace_add("write", lambda *_a, d=day: self._on_name(d))
-        combo.bind("<<ComboboxSelected>>", lambda _e, d=day: self._on_name(d))
-        w = _RowWidgets(check, join, name, check_btn, join_btn, combo, same, new, labels,
-                        cells=cells)
+        w = _RowWidgets(check, join, name, check_btn, join_btn, name_entry, same, new,
+                        labels, cells=cells)
         self._update_row(w, row)
         return w
 
@@ -491,7 +495,7 @@ class SetupPage(ttk.Frame):
             return
         for cell, opts in w.cells:
             cell.grid(row=r, **opts)
-        (w.combo if w.row is not None and w.row.join else w.same).grid_remove()
+        (w.name_entry if w.row is not None and w.row.join else w.same).grid_remove()
 
     def _destroy_row(self, w: _RowWidgets) -> None:
         for cell, _opts in w.cells:
@@ -508,8 +512,6 @@ class SetupPage(ttk.Frame):
             self._sync_var(w.join, row.join)
             if w.name.get() != row.name:
                 w.name.set(row.name)
-            if old is None or old.values != row.values:
-                w.combo.configure(values=row.values)
             w.new.configure(text="" if row.new is None else str(row.new))
             if old is not None and self._texts(old) != self._texts(row):
                 for lab, text in zip(w.labels, self._texts(row), strict=False):
@@ -520,7 +522,7 @@ class SetupPage(ttk.Frame):
                 for lab in (*w.labels, w.new):
                     lab.configure(foreground=fg)
             if w.grid_row is not None and (old is None or old.join != row.join):
-                shown, hidden = (w.same, w.combo) if row.join else (w.combo, w.same)
+                shown, hidden = (w.same, w.name_entry) if row.join else (w.name_entry, w.same)
                 hidden.grid_remove()
                 shown.grid()
         finally:
@@ -534,7 +536,7 @@ class SetupPage(ttk.Frame):
         on = not self._locked
         set_state(w.check_btn, on)
         set_state(w.join_btn, on and row.join_enabled and row.checked)
-        set_state(w.combo, on and row.checked)
+        set_state(w.name_entry, on and row.checked)
 
     def _set_locked(self, locked: bool) -> None:
         """Disable every input while the final plan is built or an import/delete runs."""

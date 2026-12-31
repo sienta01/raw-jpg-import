@@ -238,7 +238,7 @@ def test_inputs_are_locked_while_the_final_plan_is_built(app, root, tmp_path):
               setup.preview_btn, setup.settings_btn):
         assert disabled(w), w
     for row in setup._rows.values():
-        assert disabled(row.check_btn) and disabled(row.combo) and disabled(row.join_btn)
+        assert disabled(row.check_btn) and disabled(row.name_entry) and disabled(row.join_btn)
     for widget, _ in setup._source_widgets:
         assert disabled(widget)
     pump(root, lambda: app.report is not None and not app.runner.busy)
@@ -374,15 +374,13 @@ def test_a_position_on_a_monitor_that_is_gone_is_not_restored(root, where):
 
 @pytest.mark.gui
 def test_a_visible_position_is_kept_and_a_huge_size_is_shrunk_when_moved(root):
-    from raw_jpg_import.gui.app import _apply_geometry, _on_screen
+    from raw_jpg_import.gui.app import _on_screen, _visible_geometry
 
-    _apply_geometry(root, "1000x700+40+50")
-    root.update_idletasks()
-    assert parse_geometry(root.geometry()) == (1000, 700, 40, 50)
+    # Not read back from the window: on macOS a hidden one can report 1x1 until it is shown.
+    assert _visible_geometry(root, "1000x700+40+50") == "1000x700+40+50"
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-    _apply_geometry(root, f"{sw * 2}x{sh * 2}+{sw + 30000}+0")
-    root.update_idletasks()
-    w, h, x, y = parse_geometry(root.geometry())
+    w, h, x, y = parse_geometry(
+        _visible_geometry(root, f"{sw * 2}x{sh * 2}+{sw + 30000}+0"))
     assert w <= sw and h <= sh and 0 <= x < sw and 0 <= y < sh
     # The check used where Windows cannot be asked (Tk's screen and virtual root).
     assert _on_screen(root, 10, 10, win32=False)
@@ -411,7 +409,7 @@ def buttons_of(widget, out=None) -> list:
 
 @pytest.mark.gui
 @pytest.mark.parametrize("scaling", [2.0, 2.333])          # Windows 150 % and 175 %
-def test_dialog_buttons_are_visible_at_high_display_scaling(root, scaling):
+def test_dialog_buttons_are_visible_at_high_display_scaling(root, scaling, request):
     """Finding 20: fixed pixel sizes used to clip OK / Close / Delete at 150-175 %."""
     from types import SimpleNamespace
 
@@ -419,6 +417,9 @@ def test_dialog_buttons_are_visible_at_high_display_scaling(root, scaling):
     from raw_jpg_import.gui import dialogs
     from raw_jpg_import.gui.viewmodel import PreviewRow
 
+    # Tk keeps the scaling for every later window of the process, so put it back.
+    before = root.tk.call("tk", "scaling")
+    request.addfinalizer(lambda: root.tk.call("tk", "scaling", before))
     root.tk.call("tk", "scaling", scaling)
     show_offscreen(root)
     card = SimpleNamespace(label="NIKON Z F")
@@ -477,7 +478,8 @@ def test_a_year_of_days_builds_only_the_rows_in_view_and_keeps_them(app, root, t
     pump(root, lambda: scanned(app) and bool(setup._rows), 120)
     for _ in range(5):
         root.update()
-    assert len(setup.days.inner.winfo_children()) < 365       # not a row of widgets per day
+    # not a row of widgets per day: only the rows in view (about a dozen widgets each)
+    assert len(setup.days.inner.winfo_children()) < 100 * 15
     assert FIRST_ROWS <= len(setup._pool) < 100
     assert setup.days.inner.winfo_reqheight() >= 365 * setup._row_h     # scrolls the whole year
 
@@ -486,7 +488,7 @@ def test_a_year_of_days_builds_only_the_rows_in_view_and_keeps_them(app, root, t
     for _ in range(10):
         root.update()
     last = setup._pool[days[-1]]
-    assert int(last.combo.grid_info()["row"]) == 365
+    assert int(last.name_entry.grid_info()["row"]) == 365
     assert last.name.get() == ""
     assert len(setup._pool) < 150
 
@@ -510,6 +512,23 @@ def test_wheel_events_follow_the_tk_version():
     assert wheel_sequences("x11", "9.0.1") == ("<MouseWheel>",)
     assert wheel_sequences("win32", "8.6.12") == ("<MouseWheel>",)
     assert wheel_sequences("aqua", "8.6.13") == ("<MouseWheel>",)
+    # from Tk 9 a touchpad sends its own event and no wheel events (TIP 684)
+    assert wheel_sequences("aqua", "9.1.0") == ("<MouseWheel>", "<TouchpadScroll>")
+    assert wheel_sequences("win32", "9.0.1") == ("<MouseWheel>", "<TouchpadScroll>")
+
+
+def test_wheel_and_touchpad_deltas():
+    pytest.importorskip("tkinter")
+    from raw_jpg_import.gui.widgets import touchpad_dy, wheel_steps
+
+    assert wheel_steps(-3, "aqua", "8.6.13") == 3             # macOS: steps before Tk 8.7
+    assert wheel_steps(-120, "aqua", "9.1.0") == 1            # then 120 per step, as elsewhere
+    assert wheel_steps(240, "win32", "8.6.12") == -2
+    assert (wheel_steps(-30, "win32", "9.0.1"), wheel_steps(30, "win32", "9.0.1")) == (1, -1)
+    assert touchpad_dy(10) == 10
+    assert touchpad_dy(-30 & 0xFFFF) == -30
+    assert touchpad_dy((5 << 16) | (-7 & 0xFFFF)) == -7       # sideways is in the high bits
+    assert touchpad_dy((-5 << 16) | 7) == 7
 
 
 @pytest.mark.gui
@@ -532,6 +551,35 @@ def test_the_wheel_scrolls_on_x11_with_tk_9(root, monkeypatch):
     area.inner.event_generate("<MouseWheel>", delta=-120)
     root.update()
     assert area.canvas.yview()[0] > 0.0
+
+
+@pytest.mark.gui
+def test_the_days_scroll_over_the_name_boxes(app, root, tmp_path):
+    """The touchpad did nothing with Tk 9 and one wheel click jumped to the end of the list."""
+    if tk.TkVersion < 9:
+        pytest.skip("touchpad events exist from Tk 9 on")
+    shots = [(f"DSC_{n:04d}", datetime(2026, 1, 1, 12) + timedelta(days=n)) for n in range(30)]
+    show_offscreen(root)
+    app.setup.add_folder(make_card(tmp_path / "card", shots))
+    pump(root, lambda: scanned(app) and len(app.setup._rows) == 30)
+    days = app.setup.days
+    entry = app.setup._rows[shots[2][1].date()].name_entry
+    assert entry.winfo_class() == "TEntry"                    # a text box, not a dropdown
+    for _ in range(5):
+        root.update()
+    days.event_generate("<Enter>")
+
+    def scroll(sequence: str, delta: int) -> float:
+        entry.event_generate(sequence, delta=delta)
+        root.update()
+        return days.canvas.canvasy(0)
+
+    assert scroll("<TouchpadScroll>", -30 & 0xFFFF) == 30     # by pixels
+    assert scroll("<TouchpadScroll>", 5 << 16) == 30          # sideways: nothing
+    assert scroll("<TouchpadScroll>", 10) == 20
+    assert scroll("<TouchpadScroll>", 500) == 0               # stops at the top
+    assert 0 < scroll("<MouseWheel>", -120) < days.canvas.winfo_height()
+    assert scroll("<MouseWheel>", 120) == 0
 
 
 @pytest.mark.parametrize("orig", ["/usr/local/lib", None])
@@ -616,7 +664,7 @@ def test_summary_buttons_stay_visible_and_the_rest_scrolls(app, root, tmp_path):
     bar = page.bar
     assert bar.winfo_height() > 1
     assert bar.winfo_y() + bar.winfo_height() <= page.winfo_height()
-    assert page.content._can_scroll()
+    assert page.content.wheel.can_scroll()
     for child in bar.winfo_children():
         assert child.winfo_ismapped() and child.winfo_height() > 1
 

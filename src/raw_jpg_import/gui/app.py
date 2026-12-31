@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 TITLE = "Raw/JPG Import"
 MIN_SIZE = (900, 600)
 DEFAULT_SIZE = "1100x780"
+ICON_SIZES = (256, 48, 32, 16)      # data/icons/icon-<size>.png, largest first for iconphoto
 POLL_MS = 3000
 _SAVED_GEOMETRY = re.compile(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)")     # what root.geometry() gives
 
@@ -89,7 +90,7 @@ class App:
         s = self.settings
         self.model = SetupModel(day_start=parse_hhmm(s.day_start),
                                 hide_imported=s.hide_imported_days,
-                                recent_names=s.recent_names, dest_text=s.dest_root or "")
+                                dest_text=s.dest_root or "")
         self._apply_cfg_to_model()
 
         container = ttk.Frame(root)
@@ -279,7 +280,6 @@ class App:
         for name in reversed(names):
             self.settings.remember_name(name)
         self.save_settings()
-        self.model.recent_names = list(self.settings.recent_names)
         self.set_state(AppState.IMPORTING)
         self.progress.begin_import(plan)
         self.show_page(self.progress)
@@ -381,20 +381,48 @@ class App:
 
     def open_viewer(self, folders: list[Path], start: Path | None = None) -> None:
         """Show the imported photos; one viewer window, reused and raised."""
+        if folders:
+            self._show_viewer(list(folders), start)
+
+    def view_day(self, day: Any) -> None:
+        """Show one day's shots straight from the cards, before importing (read-only)."""
+        from .. import previews
+        from ..naming import format_date
+        from ..report import plural
+        from .viewer import ViewSource
+
+        fmt = self.cfg.formats
+        sources = []
+        start = None
+        for g in self.model.groups:
+            src = ViewSource(
+                label=f"{format_date(g.day)} {g.day:%a} on the cards  "
+                      f"({plural(len(g.shots), 'shot')})",
+                load=lambda shots=list(g.shots): previews.shots_on_cards(shots, fmt),
+                key=f"day:{g.day.isoformat()}")
+            sources.append(src)
+            if g.day == day:
+                start = src
+        if start is not None:
+            self._show_viewer(sources, start, replace=True)
+
+    def _show_viewer(self, sources: list[Any], start: Any = None, *,
+                     replace: bool = False) -> None:
         from .viewer import PhotoViewer
 
-        if not folders:
-            return
         viewer = self.viewer
         if viewer is not None:
             try:
                 viewer.deiconify()
                 viewer.lift()
-                viewer.open_folder(start or folders[0])
+                if replace:
+                    viewer.set_sources(sources, start)
+                else:
+                    viewer.open_source(start or sources[0])
                 return
             except tk.TclError:
                 self.viewer = None
-        self.viewer = PhotoViewer(self.root, folders, self.cfg.formats, start,
+        self.viewer = PhotoViewer(self.root, sources, self.cfg.formats, start,
                                   on_close=self._viewer_closed)
 
     def _viewer_closed(self) -> None:
@@ -494,6 +522,31 @@ def _dpi_aware() -> None:
         pass
 
 
+def _set_window_icon(root: tk.Tk, *,
+                     darwin: bool = sys.platform == "darwin") -> list[tk.PhotoImage]:
+    """Give the main window and every later one the app icon (title bar, taskbar, Alt+Tab).
+
+    Only on Windows and Linux: macOS takes the Dock icon from the .app bundle. Returns the
+    images, which the caller keeps for as long as the window is open. The icon is cosmetic,
+    so a missing or unreadable one is logged, never raised.
+    """
+    if darwin:
+        return []
+    import base64
+    from importlib import resources
+
+    folder = resources.files("raw_jpg_import").joinpath("data/icons")
+    try:
+        images = [tk.PhotoImage(master=root, data=base64.b64encode(
+                      folder.joinpath(f"icon-{size}.png").read_bytes()).decode("ascii"))
+                  for size in ICON_SIZES]
+        root.iconphoto(True, *images)
+    except (OSError, tk.TclError) as e:
+        log.warning("cannot set the window icon: %s", e)
+        return []
+    return images
+
+
 def _apply_geometry(root: tk.Tk, geometry: str | None) -> None:
     root.minsize(*MIN_SIZE)
     try:
@@ -557,6 +610,7 @@ def main() -> int:
                   "raw-jpg-import --help", file=sys.stderr)
         return 1
     root.title(TITLE)
+    icons = _set_window_icon(root)
     if sys.platform.startswith("linux"):
         try:
             ttk.Style(root).theme_use("clam")
@@ -566,6 +620,7 @@ def main() -> int:
     _apply_geometry(root, settings.window_geometry)
     App(root, settings=settings)
     root.mainloop()
+    icons.clear()       # the icon images had to outlive the window
     return 0
 
 
