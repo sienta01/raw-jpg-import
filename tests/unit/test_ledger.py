@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from raw_jpg_import import appdirs
+from raw_jpg_import import ledger as ledger_mod
 from raw_jpg_import.ledger import Ledger, LedgerError, Row, root_key
 
 ROOT = os.path.abspath("Photos Library")
@@ -170,7 +171,8 @@ def test_root_key_windows():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX paths")
-def test_root_key_posix():
+def test_root_key_posix(monkeypatch):
+    monkeypatch.setattr(ledger_mod, "_casefold_paths", lambda: False)     # macOS folds case
     assert root_key("/") == "/"
     assert root_key("/media/Photos/") == "/media/Photos"
 

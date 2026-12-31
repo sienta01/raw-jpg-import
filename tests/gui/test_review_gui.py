@@ -374,15 +374,13 @@ def test_a_position_on_a_monitor_that_is_gone_is_not_restored(root, where):
 
 @pytest.mark.gui
 def test_a_visible_position_is_kept_and_a_huge_size_is_shrunk_when_moved(root):
-    from raw_jpg_import.gui.app import _apply_geometry, _on_screen
+    from raw_jpg_import.gui.app import _on_screen, _visible_geometry
 
-    _apply_geometry(root, "1000x700+40+50")
-    root.update_idletasks()
-    assert parse_geometry(root.geometry()) == (1000, 700, 40, 50)
+    # Not read back from the window: on macOS a hidden one can report 1x1 until it is shown.
+    assert _visible_geometry(root, "1000x700+40+50") == "1000x700+40+50"
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-    _apply_geometry(root, f"{sw * 2}x{sh * 2}+{sw + 30000}+0")
-    root.update_idletasks()
-    w, h, x, y = parse_geometry(root.geometry())
+    w, h, x, y = parse_geometry(
+        _visible_geometry(root, f"{sw * 2}x{sh * 2}+{sw + 30000}+0"))
     assert w <= sw and h <= sh and 0 <= x < sw and 0 <= y < sh
     # The check used where Windows cannot be asked (Tk's screen and virtual root).
     assert _on_screen(root, 10, 10, win32=False)
@@ -411,7 +409,7 @@ def buttons_of(widget, out=None) -> list:
 
 @pytest.mark.gui
 @pytest.mark.parametrize("scaling", [2.0, 2.333])          # Windows 150 % and 175 %
-def test_dialog_buttons_are_visible_at_high_display_scaling(root, scaling):
+def test_dialog_buttons_are_visible_at_high_display_scaling(root, scaling, request):
     """Finding 20: fixed pixel sizes used to clip OK / Close / Delete at 150-175 %."""
     from types import SimpleNamespace
 
@@ -419,6 +417,9 @@ def test_dialog_buttons_are_visible_at_high_display_scaling(root, scaling):
     from raw_jpg_import.gui import dialogs
     from raw_jpg_import.gui.viewmodel import PreviewRow
 
+    # Tk keeps the scaling for every later window of the process, so put it back.
+    before = root.tk.call("tk", "scaling")
+    request.addfinalizer(lambda: root.tk.call("tk", "scaling", before))
     root.tk.call("tk", "scaling", scaling)
     show_offscreen(root)
     card = SimpleNamespace(label="NIKON Z F")

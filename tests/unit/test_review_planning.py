@@ -495,7 +495,7 @@ def test_one_hour_apart_but_other_bytes_is_a_different_file(dest, summer_card):
 
 
 @pytest.mark.parametrize("extra, message", [
-    (["--name", "2026-01-32=Party"], "out of range"),
+    (["--name", "2026-01-32=Party"], "--name '2026-01-32=Party': day"),   # then Python's words
     (["--name", "2026.13.01=Party"], "2026.13.01=Party"),
     (["--name", "2026-01-25=Party", "--yes"], "no photos on 2026-01-25"),
     (["--name", "2026-01-23=Party", "--join", "2026-01-25", "--yes"],
@@ -616,6 +616,7 @@ def test_scan_uses_the_last_destination(tmp_path, dest, capsys):
 
 def test_root_key_ignores_case_on_macos(monkeypatch, tmp_path):
     a, b = tmp_path / "Bibliothek Straße", tmp_path / "BIBLIOTHEK STRASSE"
+    monkeypatch.setattr(ledger_mod, "_casefold_paths", lambda: False)
     assert root_key(a) != root_key(b)              # Windows normcase / Linux: not folded
     monkeypatch.setattr(ledger_mod, "_casefold_paths", lambda: True)
     assert root_key(a) == root_key(b) == root_key(root_key(a))
