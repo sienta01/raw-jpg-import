@@ -207,6 +207,14 @@ def test_delete_imported_files_from_the_fake_card(app, root, tmp_path):
     assert "Deleted from cards: 6 files" in app.summary.deletion.cget("text")
 
 
+def test_window_icon(root):
+    from raw_jpg_import.gui.app import ICON_SIZES, _set_window_icon
+
+    icons = _set_window_icon(root, darwin=False)
+    assert [(i.width(), i.height()) for i in icons] == [(s, s) for s in ICON_SIZES]
+    assert _set_window_icon(root, darwin=True) == []      # macOS uses the bundle's icon
+
+
 def test_dialogs_build(app, root, tmp_path):
     from raw_jpg_import import engine
     from raw_jpg_import.gui import dialogs

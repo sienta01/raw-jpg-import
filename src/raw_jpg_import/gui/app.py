@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 TITLE = "Raw/JPG Import"
 MIN_SIZE = (900, 600)
 DEFAULT_SIZE = "1100x780"
+ICON_SIZES = (256, 48, 32, 16)      # data/icons/icon-<size>.png, largest first for iconphoto
 POLL_MS = 3000
 _SAVED_GEOMETRY = re.compile(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)")     # what root.geometry() gives
 
@@ -521,6 +522,31 @@ def _dpi_aware() -> None:
         pass
 
 
+def _set_window_icon(root: tk.Tk, *,
+                     darwin: bool = sys.platform == "darwin") -> list[tk.PhotoImage]:
+    """Give the main window and every later one the app icon (title bar, taskbar, Alt+Tab).
+
+    Only on Windows and Linux: macOS takes the Dock icon from the .app bundle. Returns the
+    images, which the caller keeps for as long as the window is open. The icon is cosmetic,
+    so a missing or unreadable one is logged, never raised.
+    """
+    if darwin:
+        return []
+    import base64
+    from importlib import resources
+
+    folder = resources.files("raw_jpg_import").joinpath("data/icons")
+    try:
+        images = [tk.PhotoImage(master=root, data=base64.b64encode(
+                      folder.joinpath(f"icon-{size}.png").read_bytes()).decode("ascii"))
+                  for size in ICON_SIZES]
+        root.iconphoto(True, *images)
+    except (OSError, tk.TclError) as e:
+        log.warning("cannot set the window icon: %s", e)
+        return []
+    return images
+
+
 def _apply_geometry(root: tk.Tk, geometry: str | None) -> None:
     root.minsize(*MIN_SIZE)
     try:
@@ -584,6 +610,7 @@ def main() -> int:
                   "raw-jpg-import --help", file=sys.stderr)
         return 1
     root.title(TITLE)
+    icons = _set_window_icon(root)
     if sys.platform.startswith("linux"):
         try:
             ttk.Style(root).theme_use("clam")
@@ -593,6 +620,7 @@ def main() -> int:
     _apply_geometry(root, settings.window_geometry)
     App(root, settings=settings)
     root.mainloop()
+    icons.clear()       # the icon images had to outlive the window
     return 0
 
 

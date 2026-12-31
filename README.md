@@ -90,13 +90,14 @@ The apps are not code-signed, so the first launch needs one extra step:
   The first time it reads a card, macOS asks whether RawJpgImport may access files on a
   removable volume. Click **Allow**, or the cards stay invisible to it (you can change this
   later under **Privacy & Security > Files and Folders**).
-- **Linux.** Unpack, then put the binary on your PATH and the menu entry in place:
+- **Linux.** Unpack, then put the binary on your PATH and the menu entry and its icon in place:
 
   ```sh
   tar xzf RawJpgImport-*-linux-x64.tar.gz
   cd RawJpgImport-*-linux-x64
   install -Dm755 RawJpgImport ~/.local/bin/RawJpgImport
   install -Dm644 raw-jpg-import.desktop ~/.local/share/applications/raw-jpg-import.desktop
+  install -Dm644 raw-jpg-import.png ~/.local/share/icons/hicolor/256x256/apps/raw-jpg-import.png
   ```
 
   The app brings its own Tk; nothing else needs installing.

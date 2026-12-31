@@ -1,8 +1,8 @@
 """Smoke check for frozen builds: ``RawJpgImport --selftest`` exits 0 when the bundle is whole.
 
-It imports every module, reads the bundled defaults, starts Tcl, parses a tiny EXIF blob,
-opens an in-memory SQLite database and, in a frozen build, decodes a JPEG with the bundled
-Pillow. It touches no user files.
+It imports every module, reads the bundled defaults and window icons, starts Tcl, parses a
+tiny EXIF blob, opens an in-memory SQLite database and, in a frozen build, decodes a JPEG
+with the bundled Pillow. It touches no user files.
 """
 
 from __future__ import annotations
@@ -49,6 +49,17 @@ def run() -> int:
             failures.append("defaults: NEF not classified")
     except Exception as e:
         failures.append(f"defaults: {e}")
+    try:
+        from importlib import resources
+
+        from raw_jpg_import.gui.app import ICON_SIZES
+
+        icons = resources.files("raw_jpg_import").joinpath("data/icons")
+        for size in ICON_SIZES:
+            if not icons.joinpath(f"icon-{size}.png").read_bytes().startswith(b"\x89PNG"):
+                failures.append(f"icons: icon-{size}.png is not a PNG")
+    except Exception as e:
+        failures.append(f"icons: {e}")
     try:
         import tkinter
 
